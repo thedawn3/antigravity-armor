@@ -1,5 +1,5 @@
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { loadConfig } from '../src/config.mjs'
 import { discoverWorkspaces, HOOK_SCRIPTS } from '../src/layers/hooks.mjs'
 import { ruleTargets } from '../src/layers/rules.mjs'
@@ -54,11 +54,12 @@ if (action === 'capture') {
     rmSync(dir, { recursive: true, force: true })
     throw err
   }
-  console.log(dir)
+  console.log(basename(dir))
 } else if ((action === 'restore' || action === 'discard') && checkpoint &&
-    dirname(resolve(checkpoint)) === root && /^install-checkpoint-[a-z0-9]+$/i.test(resolve(checkpoint).slice(root.length + 1))) {
-  if (action === 'restore') restore(checkpoint)
-  rmSync(checkpoint, { recursive: true })
+    /^install-checkpoint-[a-z0-9]+$/i.test(checkpoint)) {
+  const dir = join(root, checkpoint)
+  if (action === 'restore') restore(dir)
+  rmSync(dir, { recursive: true })
 } else {
   throw new Error('Invalid install checkpoint command')
 }

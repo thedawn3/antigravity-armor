@@ -3,7 +3,8 @@
 // 夹具是自造的小文件（假 exe = 26 字节的 block 锚点、假 asar = endpoint 串），
 // 不碰真机 155MB 二进制 —— 但走的是**同一套 install/verify 代码**，不是 mock。
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,7 +14,7 @@ import {
 import {
   saveOriginal, listOriginals, refreshStaleOriginal, restoreOriginal,
 } from '../src/purge/hostbackups.mjs'
-import { ensureArmor, purgeSummary } from '../src/purge/reapply.mjs'
+import { ensureArmor, purgeSummary, stampIfAligned } from '../src/purge/reapply.mjs'
 import { uninstallArmor } from '../src/purge/uninstall.mjs'
 import { armorEdit, armorReset, armorStatus } from '../src/purge/override.mjs'
 import { installBinary, rollbackBinary } from '../src/layers/binary.mjs'
@@ -132,6 +133,55 @@ export async function testRefreshStaleOriginalOnlyForMarkerlessDiff() {
   const hit = restoreOriginal(cfg, p)
   assert.equal(read(p), 'new-original-v2')
   assert.equal(hit.id, r.id)
+}
+
+export function testInstallStampsCompatibleHostUpgrade() {
+  const { cfg } = makeCfg()
+  installAll(cfg)
+  assert.equal(stampIfAligned(cfg, { workspaces: [] }).stamped, true)
+  const old = readAppliedStamp(cfg)
+
+  writeFileSync(cfg.binaryPath, SPAN + '-new-host')
+  writeFileSync(cfg.asarPath, 'PREFIX-' + FIND + '-new-host')
+  assert.equal(stampIfAligned(cfg, { workspaces: [] }).stamped, false)
+  assert.deepEqual(readAppliedStamp(cfg), old)
+
+  installAll(cfg)
+  const current = purgeSummary(cfg, { workspaces: [] })
+  assert.equal(current.settled, true)
+  assert.equal(current.aligned, false)
+  assert.equal(stampIfAligned(cfg, { workspaces: [], pendingRestart: true }).stamped, true)
+  assert.deepEqual(readAppliedStamp(cfg).revs, current.revs)
+  assert.equal(readAppliedStamp(cfg).pendingRestart, true)
+  assert.equal(purgeSummary(cfg, { workspaces: [] }).aligned, true)
+}
+
+export function testInstallCheckpointTokenWorksWithUnicodeStatePath() {
+  const { cfg, root } = makeCfg()
+  const stateDir = join(root, '状态目录')
+  const scripts = join(root, 'scripts')
+  mkdirSync(scripts)
+  cpSync(new URL('../src/', import.meta.url), join(root, 'src'), { recursive: true })
+  const script = join(scripts, 'install-checkpoint.mjs')
+  cpSync(new URL('../scripts/install-checkpoint.mjs', import.meta.url), script)
+  writeFileSync(join(root, 'armor.config.json'), JSON.stringify({
+    paths: { stateDir, antigravityRoot: cfg.antigravityRoot, geminiHome: cfg.geminiHome },
+    binary: { relative: 'resources/language_server.exe' },
+    ide: { relative: 'resources/app.asar' },
+    hooks: cfg.hooks,
+    rules: cfg.rules,
+  }))
+  const run = (...args) => execFileSync(process.execPath, [script, ...args])
+  const decode = (out) => new TextDecoder('windows-1252').decode(out).trim()
+  const token = decode(run('capture'))
+  assert.match(token, /^install-checkpoint-[a-z0-9]+$/i)
+  writeFileSync(cfg.binaryPath, 'changed')
+  run('restore', token)
+  assert.equal(read(cfg.binaryPath), SPAN)
+  assert.equal(existsSync(join(stateDir, token)), false)
+  const discard = decode(run('capture'))
+  run('discard', discard)
+  assert.equal(existsSync(join(stateDir, discard)), false)
 }
 
 export async function testEnsureInstallsFromScratchAndStamps() {
