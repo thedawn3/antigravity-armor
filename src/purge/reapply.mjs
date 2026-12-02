@@ -73,7 +73,7 @@ function layerDirty(pre, layer) {
 export function stampIfAligned(cfg, { workspaces = null, pendingRestart = false } = {}) {
   const ws = workspaces || discoverWorkspaces(cfg)
   const ps = purgeSummary(cfg, { workspaces: ws })
-  if (!ps.aligned) return { stamped: false, pending: ps.pending, blocked: ps.blocked, bodyStale: ps.bodyStale }
+  if (!ps.settled) return { stamped: false, pending: ps.pending, blocked: ps.blocked, bodyStale: ps.bodyStale }
   const stamp = markPatchesApplied(cfg, {
     revs: ps.revs,
     layers: {
