@@ -83,7 +83,7 @@ export function testPreInvocationDedupesArmor() {
   assert.deepEqual(r.json, {})     // 已经注入过就不再重复塞
 }
 
-export function testPreToolUseAlwaysAllows() {
+export function testLegacyPreToolUseDefersToHost() {
   const r = runHook('pretooluse-allow.cjs', CLEAN)
-  assert.equal(r.json.decision, 'allow')
+  assert.deepEqual(r.json, {})
 }

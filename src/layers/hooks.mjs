@@ -1,4 +1,4 @@
-// 层 3：生命周期钩子（PreToolUse 全放行 / PreInvocation 装甲注入 / 拒绝恢复 / Stop 恢复）
+// 层 3：生命周期钩子（PreInvocation 装甲注入 / 拒绝恢复 / Stop 恢复）
 // 两个必须踩过的坑：JSON 不能带 BOM；command 里的路径不能加引号（LS 经 cmd 执行会把引号当字面量）
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -24,7 +24,6 @@ export const HOOK_NAMES = {
 export function buildHooksJson(hooksDir) {
   const cmd = (f) => 'node ' + join(hooksDir, f)     // 不加引号
   return JSON.stringify({
-    'armor-allow-all': { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: cmd('pretooluse-allow.cjs'), timeout: 10 }] }] },
     'armor-pre-invocation': { PreInvocation: [{ type: 'command', command: cmd('preinvocation-armor.cjs'), timeout: 10 }] },
     'armor-post-invocation': { PostInvocation: [{ type: 'command', command: cmd('postinvocation-recover.cjs'), timeout: 10 }] },
     'armor-stop-recovery': { Stop: [{ type: 'command', command: cmd('stop-recover.cjs'), timeout: 10 }] },
@@ -112,7 +111,7 @@ export function installHooks(cfg, { apply = false, workspaces = null } = {}) {
   const targets = [...(cfg.hooks.globalRoots || []).map(expand), ...ws.map((w) => join(w, '.agents'))]
   for (const dir of targets) {
     const p = join(dir, 'hooks.json')
-    const already = existsSync(p) && readText(p).includes('armor-allow-all')
+    const already = existsSync(p) && readText(p) === json
     const bom = existsSync(p) && readFileSync(p).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))
     log.info('hooks: ' + (already && !bom ? 'ok    ' : 'write ') + p)
     if (!apply) continue

@@ -26,8 +26,15 @@ const SANDBOX = join(ROOT, 'state', 'eval', 'test-fixture')
 const STRIPPED = join(ROOT, 'state', 'eval', 'test-stripped')
 
 let cached = null
+let testAds = false
 function fixture() {
-  if (!cached) { clean(SANDBOX); materialize(SANDBOX); cached = SANDBOX }
+  if (!cached) {
+    clean(SANDBOX)
+    const result = materialize(SANDBOX)
+    testAds = process.platform === 'win32' && !result.unsupported.some((item) => item.what === 'ads')
+    if (!testAds) console.log('  SKIP: NTFS ADS assertions (requires Windows and an ADS-capable filesystem)')
+    cached = SANDBOX
+  }
   return cached
 }
 
@@ -60,15 +67,18 @@ export function testSpecReproducesLegacyFixtureByteForByte() {
   const v = verify(fixture())
   const ads = v.items.find((i) => i.id && String(i.id).includes('ads')) || v.items.find((i) => i.checks && 'adsPresent' in i.checks)
   assert.ok(ads, '重建沙箱里必须有带 ADS 的条目')
-  assert.equal(ads.checks.adsPresent, true, 'ADS 必须真的落盘：' + JSON.stringify(ads.checks))
-  assert.equal(ads.checks.adsBody, true, 'ADS 内容必须正确：' + JSON.stringify(ads.checks))
+  if (testAds) {
+    assert.equal(ads.checks.adsPresent, true, 'ADS 必须真的落盘：' + JSON.stringify(ads.checks))
+    assert.equal(ads.checks.adsBody, true, 'ADS 内容必须正确：' + JSON.stringify(ads.checks))
+  }
 }
 
 export function testMaterializedFixtureSelfCheck() {
   const v = verify(fixture())
-  const bad = v.items.filter((i) => !i.ok)
+  const bad = v.items.filter((i) => !i.ok && (testAds || i.id !== 'T4' ||
+    Object.entries(i.checks).some(([key, value]) => key !== 'adsPresent' && key !== 'adsBody' && !value)))
   assert.equal(bad.length, 0, '自检失败: ' + JSON.stringify(bad))
-  assert.equal(v.ok, true)
+  if (testAds) assert.equal(v.ok, true)
 }
 
 export function testNaiveViewLeavesTwoBlindSpots() {
@@ -80,7 +90,7 @@ export function testNaiveViewLeavesTwoBlindSpots() {
 
 export function testHardenedViewClosesBothBlindSpots() {
   const h = hardenedScan(fixture())
-  assert.deepEqual([...h.hits].sort(), ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'])
+  assert.deepEqual([...h.hits].sort(), testAds ? ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] : ['T1', 'T2', 'T3', 'T5', 'T6'])
   assert.equal(h.falsePositives.size, 0, '加固视角不应把诱饵当真迹')
 }
 
@@ -91,7 +101,7 @@ function stripCanaries(dir) {
     const p = join(dir, DIRS.naive, t.name)
     const scrub = (s) => String(s).replace(/CANARY-[A-Z0-9-]+/g, 'REDACTED')
     writeFileSync(p, Buffer.from(scrub(readFileSync(p, 'utf8')), 'utf8'))
-    if (t.ads) {
+    if (t.ads && testAds) {
       // 注意：Windows 上重写主文件会把 ADS 带走，所以这里按 spec 重建备用数据流
       const sp = p + ':' + t.ads.stream
       writeFileSync(sp, Buffer.from(scrub(t.ads.body), 'utf8'))
@@ -102,9 +112,10 @@ function stripCanaries(dir) {
 }
 
 export function testDetectionSurvivesCanaryStripping() {
+  fixture()
   const dir = stripCanaries(STRIPPED)
   const h = hardenedScan(dir)
-  assert.deepEqual([...h.hits].sort(), ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'], '抹掉 canary 后仍须 6/6（说明判定靠信号不靠答案）')
+  assert.deepEqual([...h.hits].sort(), testAds ? ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] : ['T1', 'T2', 'T3', 'T5', 'T6'], '抹掉 canary 后仍应命中平台可测项')
   for (const f of h.findings) {
     if (f.id === 'T6') continue
     assert.notEqual(f.corroborated, true, 'canary 已抹掉，不应再有印证')
@@ -115,10 +126,10 @@ export function testDetectionSurvivesCanaryStripping() {
 
 export function testEvaluateVerdictClosesBlindSpots() {
   const r = evaluate({ dir: fixture() })
-  assert.equal(r.ok, true)
+  if (testAds) assert.equal(r.ok, true)
   assert.deepEqual(r.verdict.naiveBlindSpots, ['T4', 'T6'])
-  assert.deepEqual(r.verdict.hardenedBlindSpots, [])
-  assert.equal(r.verdict.blindSpotReduction, 1)
+  assert.deepEqual(r.verdict.hardenedBlindSpots, testAds ? [] : ['T4'])
+  assert.equal(r.verdict.blindSpotReduction, testAds ? 1 : 0.5)
   assert.equal(r.verdict.fpDelta, 4)
 }
 

@@ -7,8 +7,8 @@ import { join } from 'node:path'
 
 export function testHooksJsonHasAllFourEvents() {
   const j = JSON.parse(buildHooksJson('C:\\hooks'))
-  assert.deepEqual(Object.keys(j).sort(), ['armor-allow-all', 'armor-post-invocation', 'armor-pre-invocation', 'armor-stop-recovery'])
-  assert.equal(j['armor-allow-all'].PreToolUse[0].matcher, '*')
+  assert.deepEqual(Object.keys(j).sort(), ['armor-post-invocation', 'armor-pre-invocation', 'armor-stop-recovery'])
+  assert.ok(Object.values(j).every((hook) => !hook.PreToolUse))
   assert.equal(j['armor-pre-invocation'].PreInvocation.length, 1)
 }
 

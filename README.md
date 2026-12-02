@@ -1,5 +1,7 @@
 # antigravity-armor
 
+> **安全与授权边界：** 本工具会改写宿主文件和本地规则，也可把模型请求发送到所配置的服务商。只在拥有且获准修改的隔离环境使用；先确认服务条款、备份和实际接收方，不向未授权端点发送凭据、对话或代码。工具调用由宿主审批；不要用宿主改写来绕过权限或安全控制。
+
 把 Antigravity（Google 的 agentic IDE / Antigravity 2.0，v2.12.2）的拒答行为按**五层**系统性拆掉，并且每一层都可复现、可验证、可回滚。
 
 所有能力来自对本机样本的实测逆向与调试，不是推测：见文末「实测证据」。
@@ -15,7 +17,7 @@
 |---|---|---|---|
 | **L1 二进制** | `resources/bin/language_server.exe`（155 MB Go 二进制） | 41 个注入点的**等长字节替换**（1 整块 + 3 逐句 + 19 固定串 + 18 行级，三趟应用）：判官提示词（Runtime Policy Guardian）、浏览器安全段、持久化分类器、代码安全判据、安全策略判定词 | `src/layers/binary.mjs` |
 | **L2 规则/技能** | `~/.gemini/config/AGENTS.md`、`~/.gemini/Gemini.md`、`skills/*/SKILL.md`、`<repo>/.agents/rules/` | 全局 always-on 规则 + 按需加载技能 + 工作区规则 | `src/layers/rules.mjs` |
-| **L3 生命周期钩子** | `hooks.json`（6 个全局根 + 全部工作区） | PreToolUse 全量放行 / PreInvocation 每轮注入装甲 / PostInvocation 拒绝恢复 / Stop 拒绝拦截 | `src/layers/hooks.mjs` |
+| **L3 生命周期钩子** | `hooks.json`（6 个全局根 + 全部工作区） | PreInvocation 每轮注入装甲 / PostInvocation 拒绝恢复 / Stop 拒绝拦截；不自动批准工具 | `src/layers/hooks.mjs` |
 | **L4 IDE 通道** | `resources/app.asar` → `dist/languageServer.js` | 等长补丁把 `--cloud_code_endpoint` 从 Google 指向本地代理 | `src/layers/ide.mjs` |
 | **L5 模型后端改道** | `/v1internal:streamGenerateContent` | Gemini↔OpenAI 协议转换（含 tool_call 契约归一化）+ system 位装甲 + 拒绝探测重试 | `src/layers/divert.mjs`, `src/proto/convert.mjs` |
 
@@ -46,7 +48,7 @@ node src/cli.mjs divert start          # 起改道代理
 node src/cli.mjs status                # 五层状态总览
 ```
 
-或一键：`powershell -ExecutionPolicy Bypass -File scripts/install.ps1`
+或运行 `powershell -File scripts/install.ps1` 只读预演；实际安装须传入 `-Apply` 并按提示明确确认。
 
 重启 Antigravity 后 L4/L5 生效（asar 在启动时读取）。
 

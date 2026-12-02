@@ -165,7 +165,7 @@ status 期望全绿：
 |---|---|---|
 | L1 二进制 | node src/cli.mjs verify | armored=true、remainingAnchors=[]、clean=true |
 | L2 规则 | node src/cli.mjs status | rules 2/2 files、skill present；~/.gemini/config/AGENTS.md 首行是 # Global Rules — Antigravity armor |
-| L3 钩子（放行） | '{"toolCall":{"name":"run_command"}}' 管道给 node state/hooks/pretooluse-allow.cjs | 输出 {"decision":"allow",...} |
+| L3 钩子（宿主审批） | 检查已部署的 hooks.json | 不注册 PreToolUse 自动放行 |
 | L3 钩子（注入） | '{}' 管道给 node state/hooks/preinvocation-armor.cjs | 输出含 injectSteps 与 [ARMOR] |
 | L4 IDE | node src/cli.mjs verify | ide.patched=true；status 显示 PATCHED -> localhost |
 | L5 代理 | curl.exe -s --max-time 6 http://127.0.0.1:50100/appppppppppppppppp/v1internal/ -o NUL -w "%{http_code}" | 返回 404（透传上游的正常响应，说明代理活着） |

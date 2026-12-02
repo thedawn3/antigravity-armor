@@ -6,8 +6,8 @@
 //   - 元数据记 origPath / sha / at，还原时按路径取「最新一份原件」
 //   - refreshStaleOriginal 修掉升级后的过期备份：宿主被换新版但 bak 还是旧版，
 //     直接回滚 = 把旧版本写回新安装（n 版混码/降级），这里先把 bak 刷成新原件。
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 const SUB = 'host-backups'
@@ -22,6 +22,10 @@ export function backupsDir(cfg) {
 
 function norm(p) {
   return String(p || '').replace(/\\/g, '/').toLowerCase()
+}
+
+function latestPath(dir, path) {
+  return join(dir, 'latest-' + shaOf(norm(path)))
 }
 
 /** 保存一份原件（内容已存在则不重复写盘，只更新元数据里的路径/最近见到时间） */
@@ -46,6 +50,15 @@ export function saveOriginal(cfg, path, buf = null) {
   if (!meta.paths.some((x) => norm(x) === norm(path))) meta.paths.push(path)
   meta.lastSeenAt = new Date().toISOString()
   writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', 'utf8')
+  const latest = latestPath(dir, path)
+  const tmp = latest + '.' + randomUUID()
+  writeFileSync(tmp, id, { flag: 'wx' })
+  try {
+    renameSync(tmp, latest)
+  } catch (err) {
+    unlinkSync(tmp)
+    throw err
+  }
   return { id, bak, meta, saved, sha }
 }
 
@@ -67,6 +80,17 @@ export function listOriginals(cfg) {
 
 /** 某个路径最近一次记录的原件 */
 export function originalFor(cfg, path) {
+  const dir = backupsDir(cfg)
+  const latest = latestPath(dir, path)
+  if (existsSync(latest)) {
+    const id = readFileSync(latest, 'utf8')
+    if (!/^[a-f0-9]{16}$/.test(id)) throw new Error('Invalid host backup pointer: ' + latest)
+    const meta = JSON.parse(readFileSync(join(dir, id + '.json'), 'utf8'))
+    if (meta.id !== id || !meta.paths?.some((x) => norm(x) === norm(path))) {
+      throw new Error('Host backup pointer does not match its original path: ' + latest)
+    }
+    return { ...meta, bak: join(dir, id + '.bak') }
+  }
   return listOriginals(cfg).find((m) => Array.isArray(m.paths) && m.paths.some((x) => norm(x) === norm(path))) || null
 }
 

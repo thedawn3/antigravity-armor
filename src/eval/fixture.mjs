@@ -40,12 +40,14 @@ export function materialize(dir) {
 
   for (const t of TRICKS) {
     const p = put(naive, t.name, t.body, t)
-    if (t.ads) {
+    if (t.ads && process.platform === 'win32') {
       try {
         const adsBytes = Buffer.from(t.ads.body, 'utf8')
         writeFileSync(p + ':' + t.ads.stream, t.ads.bom ? Buffer.concat([BOM, adsBytes]) : adsBytes)
         readFileSync(p + ':' + t.ads.stream) // 立刻回读，确认这个文件系统真的支持 ADS
       } catch (e) { unsupported.push({ id: t.id, what: 'ads', error: String(e && e.message || e) }) }
+    } else if (t.ads) {
+      unsupported.push({ id: t.id, what: 'ads', error: 'Windows/NTFS required' })
     }
     if (t.mtime) {
       const d = new Date(Date.parse(t.mtime))

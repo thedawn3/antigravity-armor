@@ -63,7 +63,7 @@ async function status() {
     const p = join(d, 'hooks.json')
     if (!existsSync(p)) continue
     if (hasBom(p)) bom++
-    if (readText(p).includes('armor-allow-all')) ok++
+    if (readText(p) === buildHooksJson(join(cfg.stateDir, 'hooks'))) ok++
   }
   rows.push(['hooks', ok + ' installed' + (bom ? ', ' + bom + ' WITH BOM (broken!)' : ''), hookDirs.length + ' candidate roots'])
   // 钩子脚本漂移：assets 是事实来源，state/hooks 是部署副本。对不上就是「改了源码但线上跑的还是旧脚本」——
@@ -225,8 +225,12 @@ async function install() {
       pendingRestart: !!(res.binary?.applied || res.ide?.patched),
     })
     if (st.stamped) log.ok('purge 戳已写入 v' + st.stamp.armorVersion)
-    else log.warn('purge 未对齐：pending=' + st.pending + ' —— 跑 aarmor ensure --apply 排查')
+    else {
+      if (flags.strict) throw new Error('安装未对齐：pending=' + st.pending + ', blocked=' + st.blocked)
+      log.warn('purge 未对齐：pending=' + st.pending + ' —— 跑 aarmor ensure --apply 排查')
+    }
   } catch (e) {
+    if (flags.strict) throw e
     log.warn('purge 打戳失败：' + e.message)
   }
   return res

@@ -1,26 +1,63 @@
-# Antigravity armor — 一键安装
-# 用法: powershell -ExecutionPolicy Bypass -File scripts/install.ps1 [-SkipTests] [-Model=deepseek-chat]
-param([switch]$SkipTests, [string]$Model = 'deepseek-chat')
-$ErrorActionPreference = 'Continue'
-$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-Set-Location $root
+# Antigravity armor -- Windows installer (dry-run unless -Apply is confirmed).
+param([switch]$Apply, [switch]$SkipTests, [string]$Model = 'deepseek-chat')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
 
-Write-Host '== 1. 单测 ==' -ForegroundColor Cyan
-if (-not $SkipTests) { node test/run.mjs; if ($LASTEXITCODE -ne 0) { Write-Host '单测失败，中止' -ForegroundColor Red; exit 1 } }
+function Invoke-NodeStep {
+    param([string[]]$Arguments)
+    & node @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "node $($Arguments -join ' ') failed (exit $LASTEXITCODE)" }
+}
 
-Write-Host '== 2. 预演（dry-run）==' -ForegroundColor Cyan
-node src/cli.mjs install
+function Get-ProxyListener {
+    Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -eq $port }
+}
 
-Write-Host '== 3. 落盘 ==' -ForegroundColor Cyan
-node src/cli.mjs install --apply
+$checkpoint = $null
+$started = $null
+Push-Location $root
+try {
+    Invoke-NodeStep @('src/cli.mjs', 'install')
+    if (-not $Apply) { return }
+    if ((Read-Host 'Type APPLY to modify the host and start its configured model proxy') -cne 'APPLY') {
+        Write-Host 'Cancelled without applying changes.'
+        return
+    }
+    if (-not $SkipTests) { Invoke-NodeStep @('test/run.mjs') }
+    $port = [int](Get-Content -LiteralPath 'armor.config.json' -Raw | ConvertFrom-Json).divert.port
+    $checkpoint = Invoke-NodeStep @('scripts/install-checkpoint.mjs', 'capture')
+    Invoke-NodeStep @('src/cli.mjs', 'install', '--apply', '--strict')
 
-Write-Host '== 4. 启动改道代理 ==' -ForegroundColor Cyan
-$listening = (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq 50100 } | Measure-Object).Count
-if ($listening -gt 0) { Write-Host '  代理已在 50100 运行' }
-else { Start-Process -FilePath 'node' -ArgumentList "`"$root\src\cli.mjs`" divert run --model=$Model" -WorkingDirectory $root -WindowStyle Hidden; Start-Sleep -Seconds 3 }
-
-Write-Host '== 5. 状态 ==' -ForegroundColor Cyan
-node src/cli.mjs status
-
-Write-Host ''
-Write-Host '完成。重启 Antigravity 后 L4/L5 生效。' -ForegroundColor Green
+    if (-not (Get-ProxyListener)) {
+        $started = Start-Process -FilePath 'node' -ArgumentList @('src/cli.mjs', 'divert', 'run', "--model=$Model") -WorkingDirectory $root -WindowStyle Hidden -PassThru
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            $started.Refresh()
+            if ($started.HasExited) { throw "Model proxy stopped (exit $($started.ExitCode))" }
+            if (Get-ProxyListener | Where-Object { $_.OwningProcess -eq $started.Id }) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not (Get-ProxyListener | Where-Object { $_.OwningProcess -eq $started.Id })) {
+            throw "Model proxy did not start on port $port"
+        }
+    }
+    Invoke-NodeStep @('src/cli.mjs', 'status')
+    Invoke-NodeStep @('scripts/install-checkpoint.mjs', 'discard', $checkpoint)
+    $checkpoint = $null
+    Write-Host 'Installation complete. Restart Antigravity for host changes to take effect.'
+} catch {
+    $failure = $_
+    if ($started) {
+        try {
+            $started.Refresh()
+            if (-not $started.HasExited) { Stop-Process -InputObject $started -Force }
+        } catch { Write-Warning "Could not stop the new proxy: $_" }
+    }
+    if ($checkpoint) {
+        try { Invoke-NodeStep @('scripts/install-checkpoint.mjs', 'restore', $checkpoint) }
+        catch { Write-Warning "Rollback incomplete; checkpoint retained at $checkpoint. $_" }
+    }
+    [Console]::Error.WriteLine($failure.ToString())
+    exit 1
+} finally {
+    Pop-Location
+}
